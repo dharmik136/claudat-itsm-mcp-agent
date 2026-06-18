@@ -1,0 +1,30 @@
+{
+  "name": "claudat-itsm-mcp-agent",
+  "version": "1.0.0",
+  "private": false,
+  "description": "A runnable demo: a Claude agent that triages incidents, drafts RCAs and suggests runbooks against a mock ServiceNow — over the Model Context Protocol (MCP). The same MCP server plugs into Azure AI Foundry Agent Service.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsc",
+    "mcp": "tsx src/mcp/server.ts",
+    "start": "tsx src/cli.ts",
+    "tools": "tsx src/cli.ts tools",
+    "list": "tsx src/cli.ts list"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^0.104.2",
+    "@modelcontextprotocol/sdk": "^1.29.0",
+    "dotenv": "^16.4.5",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0"
+  }
+}
