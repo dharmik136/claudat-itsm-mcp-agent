@@ -1,159 +1,101 @@
-# Claude + MCP → mock ServiceNow: an agentic ITSM demo
+# ITSM agent: Claude and MCP against a mock ServiceNow
 
-A small, **runnable** demo of the pattern behind "agentic ITSM": a Claude agent
-that **triages incidents, drafts root-cause analyses, and suggests runbooks**
-against a mock ServiceNow — talking to it over the **Model Context Protocol
-(MCP)**. The same MCP server plugs into **Azure AI Foundry Agent Service**
-unchanged ([docs/azure-foundry.md](docs/azure-foundry.md)).
+<p>
+<picture>
+<source media="(max-width: 600px)" srcset=".github/assets/banner-itsm-phone.svg">
+<img src=".github/assets/banner-itsm.svg" width="100%" alt="ITSM agent. Claude works incidents over the Model Context Protocol against a mock ServiceNow, using tools such as get_incident, search_runbooks and add_work_note.">
+</picture>
+</p>
 
-It's deliberately transparent: a **manual tool-use loop** (no agent framework
-hiding the mechanics) over a **real MCP client/server** pair, so you can read
-exactly how the LLM, the protocol, and the ITSM system fit together — and swap
-the mock for a real ServiceNow without touching the agent.
+A small demo you can run: a Claude agent reads an IT incident and, depending on the command, judges how serious it is, drafts a root-cause analysis or looks up the matching fix-it procedure, then writes its findings back.
 
-Built first-hand for [Claudat](https://claudat.com) — a vendor-neutral resource on
-AI orchestration for IT operations.
+It reaches the incidents only through the [Model Context Protocol](https://modelcontextprotocol.io) (MCP), and the loop that drives Claude is written out in full, with no agent framework, so you can read every step.
 
-> **Honest scope.** The "ServiceNow" here is an in-memory mock with seeded
-> incidents — no Azure or ServiceNow account needed to run it. The point is the
-> *wiring* (LLM ⇄ MCP ⇄ ITSM), which is identical against the real systems. The
-> LLM can be wrong; in production you gate writes behind human review (see below).
+Three words used below: **ITSM** is the software IT teams use to track problems (ServiceNow is one). A **runbook** is a written fix-it procedure. An **RCA** is a root-cause analysis.
 
----
+## Try it without a key
 
-## How it fits together
-
-```
-  CLI ──► Agent loop (Claude Messages API, manual tool-use)
-            │  tools = MCP tools, mapped 1:1 (MCP inputSchema IS JSON Schema)
-            ▼
-        MCP client ───stdio (JSON-RPC)───► MCP server ("mock-itsm")
-                                              │  6 tools
-                                              ▼
-                                        ItsmStore  (in-memory mock ServiceNow:
-                                        7 incidents + 8-entry runbook KB)
-```
-
-Swap `ItsmStore` for a ServiceNow **Table API** client (or Jira) and the agent
-code above it does not change — that is the entire value of putting MCP in the
-middle. Point Azure AI Foundry at the same MCP server (over HTTP) and you get the
-Microsoft-stack variant for free.
-
----
-
-## Quickstart
-
-Requires **Node 20+** and an [Anthropic API key](https://console.anthropic.com/)
-(a full run costs a fraction of a cent on the default model).
+Needs a current Node.js (tried on 22 and 26).
 
 ```bash
-git clone <this-repo> && cd claudat-itsm-mcp-agent
+git clone https://github.com/dharmik136/claudat-itsm-mcp-agent.git
+cd claudat-itsm-mcp-agent
 npm install
-cp .env.example .env        # then put your key in ANTHROPIC_API_KEY
+npm run list       # the seeded incidents
+npm run tools      # start the MCP server, list its tools, call one directly
+```
 
-# No API key needed — prove the MCP plumbing works:
-npm run tools               # spawns the MCP server, lists its tools, makes a direct call
-npm run list                # list the seeded incidents
+`npm run list` shows the queue:
 
-# The agent (needs ANTHROPIC_API_KEY):
-npm start -- triage  INC0010005     # triage the DB-pool-exhaustion incident
-npm start -- rca     INC0010007     # draft an RCA for the 5xx/latency spike
-npm start -- runbook INC0010003     # suggest the runbook for the disk-full incident
+```text
+INC0010001  P2  In Progress  — High CPU utilization on order-service host (sustained >90%)
+INC0010002  P2  In Progress  — Memory pressure / OOM kills on payments worker pods
+INC0010003  P3  Resolved  — Disk space critically low on logging volume (/var/log at 96%)
+INC0010004  P3  Resolved  — Failed production deployment of web-frontend v3.8.0 — rolled back
+INC0010005  P1  In Progress  — Database connection pool exhausted — checkout requests timing out
+INC0010006  P2  New  — TLS certificate for api.example-corp.internal expires in 48 hours
+INC0010007  P1  In Progress  — Spike in 5xx errors and p95 latency on public API gateway
+```
+
+## Run the agent
+
+Needs an [Anthropic API key](https://platform.claude.com/); calls are billed to it.
+
+```bash
+cp .env.example .env                  # then set ANTHROPIC_API_KEY
+npm start -- triage  INC0010005       # the database pool incident
+npm start -- rca     INC0010007       # the spike in 5xx errors
+npm start -- runbook INC0010006       # the certificate about to expire
 npm start -- agent "Which open incidents are P1, and why?"
 ```
 
-Seeded incidents: `INC0010001`–`INC0010007` (high CPU, OOM, disk full, failed
-deploy, DB-pool exhaustion, TLS expiry, 5xx spike).
+The default model is `claude-haiku-4-5`. The `triage`, `rca` and `runbook` tasks are told to finish by adding a work note; the free-form `agent` command is not. Notes are kept in memory, so they are gone when the command ends.
 
-### What the agent does
+## One triage, step by step
 
-For `triage INC0010005`, the agent autonomously calls the ITSM tools — read the
-incident, assess severity, then append a triage note — and prints a live trace:
+<p align="center">
+<picture>
+<source media="(max-width: 600px)" srcset=".github/assets/itsm-sequence-phone.svg">
+<img src=".github/assets/itsm-sequence.svg" width="100%" alt="The order of messages in one triage: the command line starts the agent loop, the loop asks Claude, Claude picks a tool, the loop calls it through the MCP server, the result goes back to Claude, and this repeats until Claude answers.">
+</picture>
+</p>
 
-```
-▶ Triage incident INC0010005.
-  model: claude-haiku-4-5
+The order comes from running the agent loop against a scripted stand-in for the model. It shows how the parts talk to each other, not what Claude would decide.
 
-  → get_incident({"number":"INC0010005"})
-  ← INC0010005 — Database connection pool exhausted … priority: P1 (Critical) …
-  → add_work_note({"number":"INC0010005","note":"Triage: P1 confirmed. Root cause …"})
-  ← Work note added to INC0010005 (now 4 notes).
-
-─── Agent answer ───
-P1 (Critical) is correct: impact 1 + urgency 1. The pool is pinned at 100/100
-because the new reporting export job leaves sessions 'idle in transaction' …
-(Exact wording varies — the model writes it fresh each run.)
-```
-
-`rca` builds a timeline + root cause from the work notes; `runbook` searches the
-KB and tailors the matching procedure to the incident. All three end by writing a
-work note back to the incident.
-
----
-
-## The MCP tools (`mock-itsm` server)
+## The six tools
 
 | Tool | What it does |
-|---|---|
-| `list_incidents` | List the queue (number, priority, state, summary) |
-| `get_incident` | Full record + work-note history for one incident |
-| `search_incidents` | Free-text search across summary/description/category/CI |
-| `search_runbooks` | Rank runbook KB entries by symptom match |
-| `add_work_note` | Append a journal entry (triage/RCA/runbook recommendation) |
-| `update_incident_state` | Move an incident through its state model |
+| --- | --- |
+| `list_incidents` | Lists the queue: number, priority, state, summary |
+| `get_incident` | One incident in full, with its work notes |
+| `search_incidents` | Finds incidents whose number, summary, description, category or affected system contains your phrase; work notes are not searched |
+| `search_runbooks` | Ranks runbooks by how well their symptoms match |
+| `add_work_note` | Adds a note to an incident |
+| `update_incident_state` | Sets the state: New, In Progress, On Hold, Resolved, Closed or Canceled |
 
-Because it's a standard MCP server, it also works in **Claude Desktop** or any MCP
-client — point them at `npm run mcp` (stdio).
+Another MCP client that can start a local server can use these too:
 
----
-
-## How it works (the 60-second tour)
-
-- **`src/mcp/server.ts`** — the MCP server. Registers the six tools with
-  `registerTool` (MCP TS SDK v1.29.0) and serves them over stdio.
-- **`src/itsm/`** — the mock ServiceNow: `types.ts` (the ServiceNow-style data
-  model), `data.ts` (seeded incidents + runbooks), `store.ts` (the in-memory
-  "backend" you'd replace with a real Table API client).
-- **`src/agent/mcp-bridge.ts`** — spawns the server, and converts MCP tools →
-  Claude tools. An MCP tool's `inputSchema` **is** JSON Schema, so it maps 1:1 to
-  Claude's `input_schema` — no per-tool glue.
-- **`src/agent/agent.ts`** — the manual loop: call `messages.create`, on
-  `stop_reason: "tool_use"` run each tool via the MCP client, feed `tool_result`s
-  back, repeat until `end_turn`. A loop guard caps iterations.
-- **`src/cli.ts`** — argument parsing + the live trace.
-
----
-
-## Make it real
-
-- **Real ServiceNow / Jira:** replace `ItsmStore` with a client for the ServiceNow
-  **Table API** (`/api/now/table/incident`) or the Jira REST API. Keep the MCP tool
-  names/shapes; the agent and prompts are unchanged.
-- **Azure AI Foundry Agent Service:** Foundry consumes **remote** MCP servers over
-  HTTP. Wrap this stdio server in a streamable-HTTP endpoint (Azure Container Apps
-  or Azure Functions) and register it as an `mcp` tool on a Foundry agent — full
-  walkthrough + the GA-vs-preview caveats in
-  [docs/azure-foundry.md](docs/azure-foundry.md).
-- **Guardrails:** in production, gate `add_work_note` / `update_incident_state`
-  behind human approval (MCP supports an approval step; Foundry's `require_approval`
-  defaults to *always*). Treat the LLM's output as a draft for a human to confirm.
-
-More on the design + the production mapping: [docs/architecture.md](docs/architecture.md).
-
----
-
-## Project structure
-
-```
-src/
-  itsm/    types.ts · data.ts · store.ts      # the mock ServiceNow
-  mcp/     server.ts                          # MCP server exposing the ITSM tools
-  agent/   mcp-bridge.ts · agent.ts · prompts.ts
-  cli.ts                                      # the command-line entry point
-docs/      architecture.md · azure-foundry.md
+```bash
+npm --silent --prefix /ABSOLUTE/PATH/claudat-itsm-mcp-agent run mcp
 ```
 
-## License & author
+## What it does not do
 
-MIT — see [LICENSE](LICENSE). Built by **Dharmik Shingala** for
-[Claudat](https://claudat.com). Issues and PRs welcome.
+- It has not been connected to a real ServiceNow or Jira. The data is a mock with 7 incidents and 8 runbooks. To connect a real one you would swap [`src/itsm/store.ts`](src/itsm/store.ts) for a client of that system and make the server's calls to it asynchronous.
+- It runs every tool call straight away, without asking you first. In real use, have a person approve the two tools that write: `add_work_note` and `update_incident_state`.
+- The server speaks only over stdin and stdout. Using it from Microsoft's Foundry Agent Service would first need an HTTP endpoint, which is not included; [docs/azure-foundry.md](docs/azure-foundry.md) holds notes from mid-2026 on that route.
+- The model can be wrong. Treat what it writes as a draft.
+
+## Where to look
+
+| File | What is in it |
+| --- | --- |
+| [`src/agent/agent.ts`](src/agent/agent.ts) | The loop: ask Claude, run the tools it picks, send the results back |
+| [`src/agent/mcp-bridge.ts`](src/agent/mcp-bridge.ts) | Starts the server and turns its tools into Claude tools |
+| [`src/mcp/server.ts`](src/mcp/server.ts) | The MCP server and its six tools |
+| [`src/itsm/`](src/itsm/) | The mock ServiceNow: data model, incidents, runbooks |
+| [`docs/architecture.md`](docs/architecture.md) | The design, and how it maps to production |
+
+## Licence
+
+[MIT](LICENSE). Made by Dharmik Shingala by directing AI coding agents.

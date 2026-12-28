@@ -16,8 +16,8 @@ Agent (LLM)  ⇄  MCP tools  ⇄  MCP server  ⇄  backend
 - Any **MCP client** (this CLI, Claude Desktop, Azure AI Foundry) can drive the
   same server — you are not locked to one model vendor or one orchestration runtime.
 
-This is the vendor-neutral, "build-it-once" posture the [Claudat](https://claudat.com)
-site argues for: the protocol is the contract, not a specific SDK.
+This is a vendor-neutral, "build-it-once" posture: the protocol is the contract,
+not a specific SDK.
 
 ## The tool-use loop (no framework)
 
